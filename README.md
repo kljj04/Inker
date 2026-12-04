@@ -1,130 +1,116 @@
+[![Architecture](https://img.shields.io/badge/Architecture-x86__64-24292f?style=flat-square)](https://github.com/kljj04/Inker)
+[![Language](https://img.shields.io/badge/Language-C%2FINK-3465a4?style=flat-square)](https://github.com/kljj04/Inker)
+[![Stage](https://img.shields.io/badge/Stage-Frontend-555555?style=flat-square)](https://github.com/kljj04/Inker)
+[![Parser](https://img.shields.io/badge/Parser-Recursive_Descent-24292f?style=flat-square)](https://github.com/kljj04/Inker)
+[![Build](https://img.shields.io/badge/Build-Make-555555?style=flat-square)](https://github.com/kljj04/Inker)
+
 # Inker
 
-**Inker** is a C++20 interpreter for the **INK programming language**.
+Inker is an experimental compiler frontend for the INK programming language. The project currently focuses on lexical analysis, recursive-descent parsing, AST ownership, diagnostics and AST inspection.
 
-The project aims to provide a lightweight interpreter with a custom lexer, parser, abstract syntax tree (AST), and diagnostic system.
+The compiler is written in C and follows the project’s PascalCase naming, Allman braces and explicit `VOID` conventions. INK source uses permission-qualified declarations and is designed around explicit types, controlled mutability and a low-level programming model.
 
-> **Development Status:** Inker is currently under active development and is not yet capable of executing INK programs.
+## Project overview
 
-## Overview
+- C23-oriented compiler frontend
+- INK lexer with typed keywords, literals, permissions and operators
+- Recursive-descent parser for declarations, expressions and control flow
+- AST nodes for functions, variables, conditionals, loops, calls, assignments and indexing
+- Source-position diagnostics with code snippets
+- AST dumper for parser development and syntax validation
+- Separate `Inkerd` target reserved for language-service or daemon integration
 
-Inker is designed and implemented primarily using C-style structures and functions while taking advantage of selected C++23 features.
+The current `inker` binary validates an INK source file and prints its AST. It does not yet generate machine code or execute the input program. Runtime facilities such as arrays, strings, matrix storage, function evaluation and built-in functions remain future implementation stages.
 
-The interpreter currently uses a tree-walking architecture.
+## Getting started
 
-```text
-Source Code (.ink)
-       |
-       v
-     Lexer
-       |
-       v
-     Parser
-       |
-       v
-      AST
-       |
-       v
-    Evaluator
-```
-
-The evaluator has not yet been implemented.
-
-## Features
-
-### Implemented
-
-- Tokenization of INK source code
-- Integer literals and identifiers
-- String tokenization and escape handling
-- Lexer support for string interpolation
-- Unary and binary expression parsing
-- Variable declaration parsing
-- Expression statements
-- Abstract syntax tree construction
-- Source-aware diagnostics with line and column information
-
-### Planned
-
-- String expressions and interpolation parsing
-- AST evaluation
-- Variable storage and assignment
-- Boolean and floating-point values
-- Conditional statements and loops
-- Functions and function calls
-- Arrays and additional language features
-
-## Requirements
-
-- C++23-compatible compiler
-- Linux development environment
-
-## Usage
-
-Inker accepts an INK source file as a command-line argument.
+Build the compiler from the project root:
 
 ```bash
-inker Test.ink
+make -f Makefiles/Makefile Inker
 ```
 
-Example INK source:
+Inspect the example source:
+
+```bash
+Build/Binaries/inker test.ink
+```
+
+The command succeeds when the source is lexically and syntactically valid, then writes the AST to standard output. Parser errors include the source path, line, column, highlighted source line and diagnostic message.
+
+## Language snapshot
+
+Variable and function declarations use permission-qualified types:
+
+```ink
+set [rw-d] UINTN Add ([r---] UINTN A, [r---] UINTN B) {
+    return A + B;
+}
+```
+
+The loop form is:
+
+```ink
+for (Index, Limit, Step) {
+    Body;
+}
+```
+
+Index access follows C postfix syntax, including chained access:
+
+```ink
+Value = Matrix[I];
+Value = Matrix[I][J];
+```
+
+These forms are currently represented in the AST. Their runtime semantics are not implemented yet.
+
+## Permission bits
+
+INK declarations use a fixed four-character permission token:
 
 ```text
-set A = 10;
-set B = 20;
-set C = -(A * B);
+[rwxd]
+ ||||
+ |||└─ d: delete or lifetime-management permission
+ ||└── x: execute permission
+ |└─── w: write permission
+ └──── r: read permission
 ```
 
-The current implementation parses the source and reports syntax errors. Program execution is not yet implemented.
+Every position accepts its letter or `-`. For example, `[rw-d]` means read, write and delete are present while execute is absent; `[r---]` is read-only. The lexer validates the shape and stores the token as `TOKEN_PERMISSION`. Semantic enforcement is not implemented yet.
 
-## Diagnostics
+Permission tokens are required before types in declarations and before types in function parameters:
 
-Inker provides source-aware error messages.
-
-Example:
-
-```text
-Test.ink:3:17: error: expected ';'
-    3 | set C = -(A * B)
-      |                 ^
+```ink
+set [rw-d] UINTN Value = 0;
+set [r---] STRING Name;
+set [rw-d] UINTN Compare ([r---] STRING A, [r---] STRING B) {
+    return 0;
+}
 ```
 
-Diagnostics identify the source file, line, column, and relevant source range.
+## Repository layout
 
-## Implementation
+| Path | Role |
+| --- | --- |
+| `Common/` | Shared C types and definitions |
+| `Inker/Include/` | Frontend headers and AST interfaces |
+| `Inker/Source/Lexer/` | Source tokenization |
+| `Inker/Source/Parser/` | Syntax parsing |
+| `Inker/Source/AST/` | AST ownership and dumping |
+| `Inker/Source/Diagnostics/` | Source diagnostics |
+| `Inkerd/` | Daemon or language-service target |
+| `Makefiles/` | Build configuration |
+| `Scripts/` | Build and runner scripts |
+| `Docs/` | English and Korean project documentation |
 
-Inker is written in C++23 with an emphasis on:
+## Documentation
 
-- Explicit data structures
-- Custom integer and platform-related type aliases
-- PascalCase function and variable naming
-- Minimal unnecessary abstractions
-- Modular compiler frontend components
+[한국어 문서](Docs/ko_KR/README.md) · [English documentation](Docs/en_US/README.md)
 
-## Development Status
+The [documentation index](Docs/README.md) links to architecture, language and build documentation. It distinguishes parser support from features that still require a runtime or code generator.
 
-| Component | Status |
-|-----------|--------|
-| Lexer | Implemented |
-| Diagnostics | Implemented |
-| Parser | In progress |
-| AST | Basic implementation |
-| Evaluator | Planned |
-| Runtime | Planned |
+## Development status
 
-Features and language syntax may change during development.
-
-## License
-
-Inker is licensed under the **Preservation of Origin License (POL) 1.0**.
-
-Use, Modify, Distribute, including in Closed-Source Form.  
-Origin Must Be Preserved.
-
-See [LICENSE](LICENSE) for the complete license terms.
-
-Original Author: kljj04  
-Original Project: Inker  
-Original Repository: https://github.com/kljj04/Inker
-
-Copyright (C) 2026 kljj04.
+The frontend is under active development. Syntax additions should be reflected in the lexer, parser, AST ownership, AST dump output, examples and both language documentation sets. A parser feature is considered syntax-complete when `inker test.ink` builds and emits the corresponding AST without diagnostics.

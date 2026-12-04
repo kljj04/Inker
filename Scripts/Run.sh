@@ -1,230 +1,174 @@
 #!/usr/bin/env bash
-# Scripts/Run.sh
+# Run.sh
 # Inker Project
 # Copyright (C) 2026 Inker Developer kljj04
 
-set -Eeuo pipefail
+set -euo pipefail
 
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-BASE_DIR="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
 
-MAKEFILE="${BASE_DIR}/Makefiles/Makefile"
-TARGET="${BASE_DIR}/Build/inker"
-DAEMON_TARGET="${BASE_DIR}/Build/inkerd"
+MAKEFILE="Makefiles/Makefile"
+JOBS="$(nproc 2>/dev/null || echo 4)"
+VERSION="0.3.0"
 
-INSTALL_DIR="${HOME}/.local/bin"
-INSTALL_TARGET="${INSTALL_DIR}/inker"
-DAEMON_INSTALL_TARGET="${INSTALL_DIR}/inkerd"
+LOG_DIR="Logs"
+LOG_FILE="$LOG_DIR/Build.log"
 
-JOBS="$(nproc)"
+INSTALL_DIR="$HOME/.local/bin"
+INKER_BIN="Build/Binaries/inker"
+INKERD_BIN="Build/Binaries/inkerd"
 
-if [[ -t 1 && -z "${NO_COLOR:-}" && "${TERM:-}" != "dumb" ]]; then
-    RESET=$'\033[0m'
-    BOLD=$'\033[1m'
-    BLUE=$'\033[38;2;100;180;255m'
-    GREEN=$'\033[38;2;120;220;140m'
-    YELLOW=$'\033[38;2;255;195;110m'
-    RED=$'\033[38;2;255;110;110m'
-    GRAY=$'\033[38;2;145;150;165m'
-else
-    RESET=""
-    BOLD=""
-    BLUE=""
-    GREEN=""
-    YELLOW=""
-    RED=""
-    GRAY=""
+PrintUsage() {
+    printf "\033[1;36mInker Project Runner\033[0m\n"
+    printf "Usage: ./Scripts/Run.sh <command> [args...]\n\n"
+    printf "Commands:\n"
+    printf "  --build             Build and link both Inker and Inkerd (default)\n"
+    printf "  --rebuild           Clean, rebuild, and re-link everything\n"
+    printf "  --inker [args...]   Build, link, and run Inker compiler\n"
+    printf "  --inkerd [args...]  Build, link, and run Inkerd daemon\n"
+    printf "  --format            Format all C/H source files\n"
+    printf "  --clean             Remove build artifacts and symlinks\n"
+}
+
+CMD="${1:---build}"
+if [[ $# -gt 0 ]]; then
+    shift
 fi
 
-Info()
-{
-    printf '%s[INFO]%s %s\n' "${BLUE}" "${RESET}" "$*"
+printf "\n"
+
+PrintBanner() {
+    local Width
+    Width="$(tput cols 2>/dev/null || echo "${COLUMNS:-80}")"
+    printf "\033[1;36mInker Builder v%s\033[0m\n" "$VERSION"
+    printf '━%.0s' $(seq 1 "$Width")
+    printf "\n"
 }
 
-Success()
-{
-    printf '%s[ OK ]%s %s\n' "${GREEN}" "${RESET}" "$*"
+OnError() {
+    local ExitCode=$?
+    printf "\n\033[1;31m[ERROR]\033[0m Process exited with code %d. (See %s)\n" "$ExitCode" "$LOG_FILE" >&2
+    exit "$ExitCode"
 }
 
-Warning()
-{
-    printf '%s[WARN]%s %s\n' "${YELLOW}" "${RESET}" "$*" >&2
+OnExit() {
+    printf "\n"
 }
 
-Error()
-{
-    printf '%s[FAIL]%s %s\n' "${RED}" "${RESET}" "$*" >&2
-}
+trap 'OnError "$LINENO" "$BASH_COMMAND"' ERR
+trap 'OnExit' EXIT
 
-Header()
-{
-    printf '\n%s%sInker Build & Install%s\n' "${BOLD}" "${BLUE}" "${RESET}"
-    printf '%s━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━%s\n\n' "${GRAY}" "${RESET}"
-}
+EnsurePath() {
+    case ":$PATH:" in
+        *":$INSTALL_DIR:"*) return 0 ;;
+    esac
 
-ShowUsage()
-{
-    cat <<'EOF'
-Usage: ./Scripts/Run.sh [OPTION]
+    local RcFile="$HOME/.bashrc"
+    local ExportLine='export PATH="$HOME/.local/bin:$PATH"'
 
-Options:
-  -b, --build       Build Inker and Inkerd
-  -i, --install     Build and install Inker and Inkerd (default)
-  -c, --clean       Remove build artifacts
-  -R, --rebuild     Clean, build and install Inker
-  -f, --format      Format C++ source files
-  -u, --uninstall   Uninstall Inker
-  -h, --help        Show this help
-
-Examples:
-  ./Scripts/Run.sh
-  ./Scripts/Run.sh --build
-  ./Scripts/Run.sh --install
-  ./Scripts/Run.sh --rebuild
-  ./Scripts/Run.sh --uninstall
-EOF
-}
-
-GetTime()
-{
-    date +%s%N
-}
-
-PrintElapsed()
-{
-    local Start="$1"
-    local End="$2"
-    local ElapsedMs=$(((End - Start) / 1000000))
-
-    printf '%s%d.%03ds%s' "${GRAY}" "$((ElapsedMs / 1000))" "$((ElapsedMs % 1000))" "${RESET}"
-}
-
-Build()
-{
-    local Start
-    local End
-
-    Info "Building Inker..."
-
-    Start="$(GetTime)"
-
-    make --no-print-directory -s -C "${BASE_DIR}" -f "${MAKEFILE}" -j"${JOBS}" All
-
-    End="$(GetTime)"
-
-    printf '%s[ OK ]%s Build completed (' "${GREEN}" "${RESET}"
-    PrintElapsed "${Start}" "${End}"
-    printf ')\n'
-}
-
-Install()
-{
-    Info "Installing Inker..."
-
-    if [[ ! -f "${TARGET}" || ! -f "${DAEMON_TARGET}" ]]; then
-        Error "Build output not found: ${TARGET}"
-        return 1
-    fi
-
-    mkdir -p "${INSTALL_DIR}"
-    install -m 755 "${TARGET}" "${INSTALL_TARGET}"
-    install -m 755 "${DAEMON_TARGET}" "${DAEMON_INSTALL_TARGET}"
-
-    Success "Installed to ${INSTALL_TARGET} and ${DAEMON_INSTALL_TARGET}"
-
-    if [[ ":${PATH}:" != *":${INSTALL_DIR}:"* ]]; then
-        Warning "${INSTALL_DIR} is not in PATH."
-        printf 'Add this line to your shell configuration:\n'
-        printf '  export PATH="$HOME/.local/bin:$PATH"\n'
-    else
-        Success "Complete."
+    if [[ -f "$RcFile" ]] && ! grep -Fq "$INSTALL_DIR" "$RcFile" && ! grep -Fq '$HOME/.local/bin' "$RcFile"; then
+        printf "\n# Added by Inker Builder\n%s\n" "$ExportLine" >> "$RcFile"
+        printf "\033[1;33m[PATH]\033[0m Added %s to %s (run 'source ~/.bashrc' to apply in current shell).\n" "$INSTALL_DIR" "$RcFile"
     fi
 }
 
-Clean()
-{
-    Info "Cleaning build artifacts..."
+InstallArtifacts() {
+    mkdir -p "$INSTALL_DIR"
 
-    make --no-print-directory -s -C "${BASE_DIR}" -f "${MAKEFILE}" Clean
+    if [[ -f "$INKER_BIN" ]]; then
+        ln -sf "$ROOT_DIR/$INKER_BIN" "$INSTALL_DIR/inker"
+    fi
 
-    Success "Clean completed."
+    if [[ -f "$INKERD_BIN" ]]; then
+        ln -sf "$ROOT_DIR/$INKERD_BIN" "$INSTALL_DIR/inkerd"
+    fi
+
+    EnsurePath
 }
 
-Format()
-{
-    Info "Formatting source files..."
-
-    make --no-print-directory -s -C "${BASE_DIR}" -f "${MAKEFILE}" Format
-
-    Success "Formatting completed."
+CleanArtifacts() {
+    [[ -L "$INSTALL_DIR/inker" ]] && rm -f "$INSTALL_DIR/inker"
+    [[ -L "$INSTALL_DIR/inkerd" ]] && rm -f "$INSTALL_DIR/inkerd"
 }
 
-Uninstall()
-{
-    if [[ ! -e "${INSTALL_TARGET}" && ! -e "${DAEMON_INSTALL_TARGET}" ]]; then
-        Warning "Inker is not installed."
+FilterBuildOutput() {
+    awk '
+    BEGIN { skip = 0 }
+    {
+        plain = $0
+        gsub(/\033\[[0-9;]*m/, "", plain)
+
+        if (plain ~ /^(\[(CC|LD|AR|OK)\]|make(\[[0-9]+\])?:)/) {
+            skip = 0
+        } else if (plain ~ /^[^:]+:[0-9]+:[0-9]+: warning:/) {
+            skip = 1
+        } else if (plain ~ /^[^:]+:[0-9]+:[0-9]+: (fatal )?error:/) {
+            skip = 0
+        } else if (plain ~ /^[0-9]+ warnings? generated\./) {
+            next
+        } else if (plain ~ /^[0-9]+ warnings? and [0-9]+ errors? generated\./) {
+            sub(/[0-9]+ warnings? and /, "")
+        }
+
+        if (!skip) print $0
+    }'
+}
+
+RunMake() {
+    local Target="$1"
+    mkdir -p "$LOG_DIR"
+
+    if make -f "$MAKEFILE" -q "$Target" 2>/dev/null; then
+        printf "\033[1;32m✔ Already Up To Date.\033[0m\n"
         return 0
     fi
 
-    Info "Uninstalling Inker..."
+    set +e
+    make -f "$MAKEFILE" -j"$JOBS" -Otarget "$Target" 2>&1 \
+        | tee >(sed -E 's/\x1b\[[0-9;]*m//g' > "$LOG_FILE") \
+        | FilterBuildOutput
+    local MakeStatus=${PIPESTATUS[0]}
+    set -e
 
-    rm -f -- "${INSTALL_TARGET}" "${DAEMON_INSTALL_TARGET}"
-
-    Success "Inker uninstalled."
+    return "$MakeStatus"
 }
 
-OnError()
-{
-    local Status=$?
+PrintBanner
 
-    trap - ERR
-
-    Error "Operation failed (exit ${Status})."
-    exit "${Status}"
-}
-
-trap OnError ERR
-
-Mode="${1:---install}"
-
-if (( $# > 1 )); then
-    Error "Too many arguments."
-    ShowUsage
-    exit 2
-fi
-
-if [[ "${Mode}" == "-h" || "${Mode}" == "--help" ]]; then
-    ShowUsage
-    exit 0
-fi
-
-Header
-
-case "${Mode}" in
-    -b|--build)
-        Build
+case "$CMD" in
+    --build)
+        RunMake All
+        InstallArtifacts
         ;;
-    -i|--install)
-        Build
-        Install
+    --rebuild)
+        make -f "$MAKEFILE" -j"$JOBS" -Otarget Clean
+        RunMake All
+        InstallArtifacts
         ;;
-    -c|--clean)
-        Clean
+    --inker)
+        RunMake Inker
+        InstallArtifacts
+        exec "./$INKER_BIN" "$@"
         ;;
-    -R|--rebuild)
-        Clean
-        Build
-        Install
+    --inkerd)
+        RunMake Inkerd
+        InstallArtifacts
+        exec "./$INKERD_BIN" "$@"
         ;;
-    -f|--format)
-        Format
+    --format|-f|--Format|-F)
+        make -f "$MAKEFILE" -j"$JOBS" -Otarget Format
         ;;
-    -u|--uninstall)
-        Uninstall
+    --clean|-c|--Clean|-C)
+        make -f "$MAKEFILE" -j"$JOBS" -Otarget Clean
+        CleanArtifacts
+        ;;
+    -h|--help|help)
+        PrintUsage
         ;;
     *)
-        Error "Unknown option: ${Mode}"
-        ShowUsage
-        exit 2
+        printf "\033[31mUnknown command:\033[0m %s\n\n" "$CMD" >&2
+        PrintUsage
+        exit 1
         ;;
 esac
